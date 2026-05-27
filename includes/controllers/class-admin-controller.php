@@ -656,7 +656,8 @@ class Zonebac_Admin_Controller
         register_rest_route('zonebac/v1', '/exercices', [
             'methods'  => 'GET',
             'callback' => [$this, 'get_external_exercises'],
-            'permission_callback' => '__return_true'
+            // 'permission_callback' => '__return_true'
+            'permission_callback' => [$this, 'check_internal_key']
         ]);
 
         register_rest_route('zonebac/v1', '/questions', [
@@ -873,26 +874,72 @@ class Zonebac_Admin_Controller
 
         return new WP_REST_Response($formatted, 200);
     }
+    /**
+     * 🎯 BANQUE DE QUESTIONS DIRECTE : Extrait les questions individuelles filtrées par la cascade
+     */
     public function get_external_questions($request)
     {
         global $wpdb;
         $table = $wpdb->prefix . 'zb_questions';
 
-        // Paramètres de filtrage et pagination
-        $notion_id = intval($request->get_param('notion'));
-        $per_page  = $request->get_param('per_page') ? intval($request->get_param('per_page')) : 10;
-        $page      = $request->get_param('page') ? intval($request->get_param('page')) : 1;
-        $offset    = ($page - 1) * $per_page;
+        // 🚀 LOGS DE TRAÇABILITÉ VISIBLES DANS DOCKER LOGS
+        error_log("==========================================================");
+        error_log("=== [WP CMS DEBUG] ROUTE GET_EXTERNAL_QUESTIONS ENCLENCHÉE ===");
 
-        $query = "SELECT * FROM $table WHERE status = 'completed'";
+        // Récupération typée des filtres de la cascade
+        $classe_id    = intval($request->get_param('classe'));
+        $matiere_id   = intval($request->get_param('matiere'));
+        $chapitre_id  = intval($request->get_param('chapitre'));
+        $notion_id    = intval($request->get_param('notion'));
+        $per_page     = $request->get_param('per_page') ? intval($request->get_param('per_page')) : 50;
 
-        if ($notion_id > 0) {
-            $query .= $wpdb->prepare(" AND notion_id = %d", $notion_id);
+        error_log("-> Paramètres reçus : Classe=$classe_id, Matiere=$matiere_id, Chapitre=$chapitre_id, Notion=$notion_id");
+
+        // 1. Résolution de la hiérarchie des Notions via les taxonomies WordPress
+        $notion_ids = [];
+
+        if ($chapitre_id > 0) {
+            error_log("=== [WP CMS DEBUG] Recherche des notions pour le Chapitre ID : " . $chapitre_id);
+            $notion_ids = get_objects_in_term($chapitre_id, 'chapitre');
+        } elseif ($matiere_id > 0) {
+            error_log("=== [WP CMS DEBUG] Recherche des notions pour la Matière ID : " . $matiere_id);
+            $notion_ids = get_objects_in_term($matiere_id, 'matiere');
+        } elseif ($classe_id > 0) {
+            error_log("=== [WP CMS DEBUG] Recherche des notions pour la Classe ID : " . $classe_id);
+            $notion_ids = get_objects_in_term($classe_id, 'classe');
         }
 
-        $sql = $query . $wpdb->prepare(" ORDER BY id DESC LIMIT %d OFFSET %d", $per_page, $offset);
-        $results = $wpdb->get_results($sql);
+        if (!is_wp_error($notion_ids) && !empty($notion_ids)) {
+            $notion_ids = array_map('intval', $notion_ids);
+            error_log("=== [WP CMS DEBUG] Nombre de fiches Notions trouvées rattachées : " . count($notion_ids));
+        } else {
+            $notion_ids = [];
+        }
 
+        if ($notion_id > 0) {
+            $notion_ids = [$notion_id];
+        }
+
+        // 2. Construction de la requête SQL sans restriction bloquante de statut
+        $query = "SELECT * FROM $table WHERE 1=1";
+
+        if (!empty($notion_ids)) {
+            $ids_list = implode(',', $notion_ids);
+            $query .= " AND notion_id IN ($ids_list)";
+        } elseif ($chapitre_id > 0 || $matiere_id > 0 || $classe_id > 0) {
+            error_log("=== [WP CMS DEBUG] ⚠️ ÉCHEC : Aucune notion n'est liée à cette taxonomie dans le CMS. Retour vide.");
+            error_log("==========================================================");
+            return new WP_REST_Response([], 200);
+        }
+
+        $sql = $query . $wpdb->prepare(" ORDER BY id DESC LIMIT %d", $per_page);
+        error_log("=== [WP CMS DEBUG] 📜 Requête SQL exécutée : " . $sql);
+
+        $results = $wpdb->get_results($sql);
+        error_log("=== [WP CMS DEBUG] 📊 Nombre de questions extraites de la base MySQL : " . count($results));
+        error_log("==========================================================");
+
+        // 3. Formatage pour la compatibilité avec l'anti-redondance de NestJS
         $formatted = [];
         foreach ($results as $q) {
             $data = json_decode($q->question_data, true);
@@ -901,10 +948,8 @@ class Zonebac_Admin_Controller
                 'notion_id'   => $q->notion_id,
                 'difficulty'  => $q->difficulty,
                 'points'      => $q->points,
-                'question'    => $data['question'] ?? '',
-                'options'     => $data['options'] ?? [],
-                'answer'      => $data['answer'] ?? '',
-                'explanation' => $data['explanation'] ?? '',
+                // On encapsule l'objet pour l'opérateur de décomposition (...q.data) de NestJS
+                'data'        => is_array($data) ? $data : []
             ];
         }
 
