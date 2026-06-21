@@ -1,4 +1,6 @@
 <?php
+// 🎯 Force l'activation des mots de passe d'application en HTTP local pour le développement
+add_filter('wp_is_application_passwords_available', '__return_true');
 
 /**
  * Plugin Name: Zonebac LMS

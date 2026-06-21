@@ -622,8 +622,8 @@ class Zonebac_Admin_Controller
      */
     public function check_internal_key($request)
     {
-        // ✅ PROTECTION INDUSTRIELLE : Si l'environnement est local, on autorise d'office la communication NestJS 
-        if (defined('WP_ENVIRONMENT_TYPE') && WP_ENVIRONMENT_TYPE === 'local') {
+        // ✅ PROTECTION EN DÉVELOPPEMENT : Si la constante est définie OU si on détecte l'hôte DB Docker local
+        if ((defined('WP_ENVIRONMENT_TYPE') && WP_ENVIRONMENT_TYPE === 'local') || (defined('DB_HOST') && str_contains(DB_HOST, 'zonebac-cms-db'))) {
             return true;
         }
 
@@ -631,7 +631,6 @@ class Zonebac_Admin_Controller
         $headers = getallheaders();
         $client_key = isset($headers['X-ZoneBac-Key']) ? trim($headers['X-ZoneBac-Key']) : '';
 
-        // Si getallheaders() échoue à cause d'Apache, fallback standard :
         if (empty($client_key) && isset($_SERVER['HTTP_X_ZONEBAC_KEY'])) {
             $client_key = trim($_SERVER['HTTP_X_ZONEBAC_KEY']);
         }
@@ -644,7 +643,6 @@ class Zonebac_Admin_Controller
 
         return true;
     }
-
     public function register_rest_routes()
     {
         register_rest_route('zonebac/v1', '/get-hierarchy', [
@@ -676,6 +674,7 @@ class Zonebac_Admin_Controller
             'methods'             => 'GET',
             'callback'            => [$this, 'get_dynamic_filter_data'],
             'permission_callback' => [$this, 'check_internal_key'],
+            // 'permission_callback' => '__return_true'
         ]);
 
         register_rest_route('zonebac/v1', '/classes', [
